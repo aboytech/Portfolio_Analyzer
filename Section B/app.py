@@ -455,4 +455,3 @@ else:
 - **Don't panic-sell.** People who sold at the bottom of a crash locked in their losses.
 - **Emergency fund first.** Keep 3–6 months of expenses in savings before investing.
 """)
-        
