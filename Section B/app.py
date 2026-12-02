@@ -6,6 +6,7 @@ Run from the 'Section B' folder with:  streamlit run app.py
 import matplotlib.pyplot as plt
 import streamlit as st
 
+from ai_advisor import QUICK_QUESTIONS, ask_ai, build_context, has_api_key
 from example_data import get_results      # EXAMPLE data for now; the integration teammate swaps in real functions
 
 # Page settings: browser tab title, icon and wide layout (must be the first Streamlit command)
@@ -378,9 +379,70 @@ else:
                     f"- **Most likely**: about {CUR}{proj['Likely'].iloc[-1]:,.0f}\n"
                     f"- **Pessimistic** (bottom 10%): {CUR}{proj['Pessimistic'].iloc[-1]:,.0f} or less")
 
-    # ---------- AI advisor (Step 8) ----------
+    # ---------- AI advisor ----------
     with tab_ai:
-        st.info("Coming in Step 8: the AI advisor that explains your results in plain words.")
+        # The only data the AI receives: the user's answers and the computed results (no personal details)
+        context = build_context(profile, score, horizon_text, currency, initial, monthly, goal,
+                                {t: company_name(t) for t in picks}, res)
+        if "chat" not in st.session_state:
+            st.session_state.chat = []                  # the conversation: list of {"role", "content"}
+
+        def send(question):
+            """Add the question, ask the AI, add its answer."""
+            st.session_state.chat.append({"role": "user", "content": question})
+            with st.spinner("Thinking..."):
+                answer, _ = ask_ai(st.session_state.chat, context)
+            st.session_state.chat.append({"role": "assistant", "content": answer})
+
+        col_chat, col_side = st.columns([2, 1])
+
+        with col_chat:
+            st.subheader("Ask about your results")
+            if not has_api_key():
+                st.caption("Demo mode: add your free GEMINI_API_KEY to the .env file to get real AI answers.")
+
+            # 4 quick questions
+            quick_cols = st.columns(2)
+            for i, (button_label, prompt) in enumerate(QUICK_QUESTIONS.items()):
+                if quick_cols[i % 2].button(button_label, use_container_width=True, key=f"quick_{i}"):
+                    send(prompt)
+
+            chat_box = st.container()                   # the messages appear here, above the input
+
+            # Free question
+            with st.form("ask_form", clear_on_submit=True):
+                question = st.text_input("Your question",
+                                         placeholder="e.g. Is Tesla too risky for me?")
+                submitted = st.form_submit_button("Send", type="primary")
+            if submitted and question.strip():
+                send(question.strip())
+
+            with chat_box:
+                for message in st.session_state.chat:
+                    with st.chat_message(message["role"]):
+                        st.markdown(message["content"])
+
+        with col_side:
+            with st.container(border=True):
+                st.markdown("**What the AI can see**")
+                st.markdown(f"- Profile: **{profile}** ({score:.0f}/100)\n"
+                            f"- Picks: **{', '.join(picks)}**\n"
+                            f"- Invests for: **{horizon_text}**\n"
+                            f"- Money: **{CUR}{initial:,.0f}** now + **{CUR}{monthly:,.0f}**/month\n"
+                            f"- Goal: **{CUR}{goal:,.0f}**")
+                st.caption("No name, email or account details are ever sent.")
+                with st.expander("See the exact data sent"):
+                    st.json(context)
+
+            if st.session_state.chat:
+                transcript = "\n\n".join(
+                    f"{'You' if m['role'] == 'user' else 'RiskWisely AI'}: {m['content']}"
+                    for m in st.session_state.chat)
+                st.download_button("Download conversation", transcript,
+                                   file_name="riskwisely_conversation.txt", use_container_width=True)
+                if st.button("Clear conversation", use_container_width=True):
+                    st.session_state.chat = []
+                    st.rerun()
 
     # ---------- Learn (plain-language basics, no data needed) ----------
     with tab_learn:
@@ -393,3 +455,4 @@ else:
 - **Don't panic-sell.** People who sold at the bottom of a crash locked in their losses.
 - **Emergency fund first.** Keep 3–6 months of expenses in savings before investing.
 """)
+        
