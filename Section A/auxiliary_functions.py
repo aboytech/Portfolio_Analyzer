@@ -200,5 +200,85 @@ def covariance_to_vol_corr(cov_forecasts, periods_per_year = 12):
         f"{b.capitalize()} Volatility": np.sqrt(var_b * periods_per_year),
         "Correlation": cov_ab / np.sqrt(var_a * var_b),
     })
+def load_predictors(filename = "PredictorData2023.xlsx",columns = ("d/p", "tbl", "tms", "dfy", "infl"),publication_lag = None):
+    """
+    Load the chosen predictors from the 'Monthly' sheet and lag them,
+    so the row for month t only holds values known at the end of t - 1.
+    Inflation is lagged 2 months because CPI is published one month late.
+    """
+    if publication_lag is None:
+        publication_lag = {"infl": 2}
+    df = pd.read_excel(DATA_DIR / filename, sheet_name = "Monthly")
+    df["date"] = pd.PeriodIndex(df["yyyymm"].astype(str),freq = "M")
+    df = df.set_index("date")[list(columns)]
+    lagged = pd.DataFrame({col:df[col].shift(publication_lag.get(col,1))
+                      for col in columns})
+    return lagged
 
+def ols_forecast(returns,predictor,window = 252, oos_start = "2001-01"):
+    """
+    Rolling OLS forecast: for each month t, fit r = a + b * x on the
+    previous 'window' months, then forecast a + b * x_t.
+    """
+    data = pd.concat([returns,predictor], axis = 1, keys = ["r","x"]).dropna()
+    oos_months = data.loc[oos_start:].index
 
+    forecasts = {}
+    for month in oos_months:
+        t = data.index.get_loc(month)
+        past = data.iloc[t - window:t]
+        b = past["x"].cov(past["r"])/ past["x"].var()
+        a = past["r"].mean()- b * past["x"].mean()
+        forecasts[month] = a + b * data["x"].iloc[t]
+    return pd.Series(forecasts, name = predictor.name)
+
+def model_forecasts(returns, predictors, window = 252, oos_start = "2001-01"):
+    """
+    OLS forecasts for every predictor, plus the combination forecast
+    (the simple average of the individual forecasts).
+    """
+    forecasts = pd.DataFrame({col: ols_forecast(returns, predictors[col], window, oos_start)
+                              for col in predictors.columns})
+
+    forecasts["combination"] = forecasts.mean(axis = 1)
+
+    return forecasts
+
+def diebold_mariano(actual, forecast_bench, forecast_model):
+    """
+    Diebold-Mariano (1995) test of equal predictive accuracy (squared errors, h = 1).
+    H0: both forecasts are equally accurate.
+    H1: the model forecast is more accurate than the benchmark.
+    """
+    from scipy.stats import norm
+
+    d = (actual - forecast_bench) ** 2 - (actual - forecast_model) ** 2
+    d = d.dropna()
+    T = len(d)
+
+    dm_stat = d.mean() / np.sqrt(d.var(ddof = 0) / T)
+    p_one_sided = 1 - norm.cdf(dm_stat)
+    p_two_sided = 2 * (1 - norm.cdf(abs(dm_stat)))
+
+    return dm_stat, p_one_sided, p_two_sided
+
+def forecast_evaluation(actual, forecast_bench, forecasts):
+    """
+    MSFE of the benchmark, MSFE ratio of each model to the benchmark,
+    and the Diebold-Mariano test of each model against the benchmark.
+    """
+    msfe_bench = ((actual - forecast_bench) ** 2).mean()
+    rows = {"benchmark": {"MSFE": msfe_bench, "MSFE Ratio": 1.0}}
+
+    for col in forecasts.columns:
+        msfe_model = ((actual - forecasts[col]) ** 2).mean()
+        dm_stat, p_one, p_two = diebold_mariano(actual, forecast_bench, forecasts[col])
+        rows[col] = {
+            "MSFE": msfe_model,
+            "MSFE Ratio": msfe_model / msfe_bench,
+            "DM Statistic": dm_stat,
+            "p-value (one-sided)": p_one,
+            "p-value (two-sided)": p_two,
+        }
+
+    return pd.DataFrame(rows).T
