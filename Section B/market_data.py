@@ -66,7 +66,8 @@ def _download_closes(symbols):
     closes = closes.groupby(level=0).last().reindex(columns=symbols)
     closes = closes.loc[closes.index < this_month].dropna(how="all")
     if closes.empty:
-        raise MarketDataError(f"Yahoo Finance has no prices for {', '.join(symbols)}.")
+        raise MarketDataError(f"Couldn't get prices for {', '.join(symbols)} from Yahoo Finance. "
+                              f"Check your internet connection, or remove a ticker that may no longer be traded.")
     return closes
 
 

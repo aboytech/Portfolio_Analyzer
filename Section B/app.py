@@ -93,6 +93,9 @@ with st.sidebar.expander("Step 2 · Your money", expanded=True):
     horizon_amount = col_amount.number_input("Invest for", min_value=1, max_value=600, value=10, step=1)
     horizon_unit = col_unit.selectbox("Unit", ["years", "months"])
     months = horizon_amount * 12 if horizon_unit == "years" else horizon_amount   # everything in months
+    if months > 600:                                    # 600 years would give meaningless numbers
+        st.warning("We show at most 50 years, so your plan uses 50 years.")
+        months, horizon_amount, horizon_unit = 600, 50, "years"
     horizon_text = f"{horizon_amount} {horizon_unit[:-1] if horizon_amount == 1 else horizon_unit}"
 
     goal = st.number_input(f"Goal at the end ({CUR.strip()})", min_value=0, value=50_000, step=1_000)
@@ -357,7 +360,7 @@ else:
             table[col] = table[col] * 100                       # show as percentages
         st.dataframe(
             table,
-            use_container_width=True,
+            width="stretch",
             column_config={
                 "Annual return": st.column_config.NumberColumn(format="%.1f%%",
                                                                help="Average yearly gain in the past"),
@@ -410,7 +413,7 @@ else:
                   "Share": w * 100,
                   "Amount": f"{CUR}{w * initial:,.0f}"} for t, w in weights.items()],
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
                 column_config={
                     "Share": st.column_config.ProgressColumn(format="%.0f%%", min_value=0, max_value=100),
                 },
@@ -477,7 +480,7 @@ else:
             # 4 quick questions
             quick_cols = st.columns(2)
             for i, (button_label, prompt) in enumerate(QUICK_QUESTIONS.items()):
-                if quick_cols[i % 2].button(button_label, use_container_width=True, key=f"quick_{i}"):
+                if quick_cols[i % 2].button(button_label, width="stretch", key=f"quick_{i}"):
                     send(prompt)
 
             chat_box = st.container()                   # the messages appear here, above the input
@@ -512,8 +515,8 @@ else:
                     f"{'You' if m['role'] == 'user' else 'RiskWisely AI'}: {m['content']}"
                     for m in st.session_state.chat)
                 st.download_button("Download conversation", transcript,
-                                   file_name="riskwisely_conversation.txt", use_container_width=True)
-                if st.button("Clear conversation", use_container_width=True):
+                                   file_name="riskwisely_conversation.txt", width="stretch")
+                if st.button("Clear conversation", width="stretch"):
                     st.session_state.chat = []
                     st.rerun()
 
