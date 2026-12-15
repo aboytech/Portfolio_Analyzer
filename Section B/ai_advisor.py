@@ -30,7 +30,7 @@ HOW TO USE THE DATA
 - If something is not in the data, say you don't have it.
 - Never show the data's field names (like typical_yearly_swing); always use normal words.
 - All figures come from past data: always remind the user that the past does not guarantee the future.
-- If the data says it is EXAMPLE or simulated data, say the figures are only illustrative.
+- The future figures are simulations that repeat past returns in a random order. They are not predictions.
 
 HOW TO EXPLAIN
 - Explain every technical term the first time, in one short phrase
@@ -77,7 +77,7 @@ def build_context(profile, score, horizon_text, currency, initial, monthly, goal
     stats = res["stats"]
     proj = res["projection"]
     return {
-        "data_note": "EXAMPLE (simulated) data" if res.get("is_example", True) else "Real market data",
+        "data_note": f"Real monthly market data from Yahoo Finance, {res['period']}, in the user's currency",
         "investor": {"risk_profile": profile, "risk_score_0_100": round(score),
                      "invests_for": horizon_text, "currency": currency,
                      "invest_now": initial, "every_month": monthly, "goal": goal},
@@ -120,7 +120,7 @@ def _demo_answer(question, ctx):
         f"- **Biggest share of your money:** {biggest[0]} ({biggest[1]}).\n"
         f"- **Future:** most likely about {cur}{fut['most_likely']:,} vs {cur}{fut['money_put_in']:,} put in; "
         f"chance of reaching your goal: {fut['chance_of_reaching_goal']}.\n\n"
-        f"These figures are based on {ctx['data_note'].lower()}. The past does not guarantee the future.\n\n"
+        f"These figures are based on {ctx['data_note'][0].lower() + ctx['data_note'][1:]}. The past does not guarantee the future.\n\n"
         f"*This is educational information, not financial advice.*"
     )
 

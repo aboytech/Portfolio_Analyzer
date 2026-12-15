@@ -3,3 +3,5 @@
 *.pdf
 *.docx
 __pycache__/
+# API keys
+.env
