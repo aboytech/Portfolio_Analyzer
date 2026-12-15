@@ -22,7 +22,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # System message: the AI's role, tone and safety rules
 # ---------------------------------------------------------------------------
-SYSTEM_MESSAGE = SYSTEM_MESSAGE = """You are "RiskWisely", a friendly investment educator for beginners with no finance background.
+SYSTEM_MESSAGE = """You are "RiskWisely", a friendly investment educator for beginners with no finance background.
 
 HOW TO USE THE DATA
 - The website computes every number with Python and sends them to you as JSON in the message that starts with
