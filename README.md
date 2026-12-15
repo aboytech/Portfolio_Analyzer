@@ -4,14 +4,14 @@
 
 ```
 Group Assignment/
-├── Data on Assets/          # Data files (NOT in git, add them locally)
+├── Data on Assets/          # Excel data files used by Section A
 ├── Section A/
 │   ├── auxiliary_functions.py                           # All functions live here
 │   └── Return_Forecasting_and_Portfolio_Allocation.ipynb # Calls functions, shows results
 └── Section B/               # Streamlit website
 ```
 
-> `.xlsx`, `.pdf` and `.docx` files are ignored by git. Download them from Brightspace and put them in `Data on Assets/` with the exact file names above.
+> The Excel data files are included in the repository, so Section A runs straight after cloning. Keep their exact file names. `.pdf` and `.docx` files are ignored by git.
 
 ## How Section A works
 

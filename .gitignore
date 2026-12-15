@@ -1,4 +1,5 @@
-*.xlsx
+# Temporary files Excel creates while a workbook is open
+~$*
 *.pdf
 *.docx
 __pycache__/
