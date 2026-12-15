@@ -139,11 +139,12 @@ def load_search(query):
 # Facts about the user's picks
 companies = {}
 data_problem = None                                    # message to show if Yahoo Finance cannot be reached
-try:
-    for picked in st.session_state.picks:
-        companies.update(load_companies((picked,)))
-except MarketDataError as error:
-    data_problem = str(error)
+with st.container():                                   # fixed place for the loading message (see page 2)
+    try:
+        for picked in st.session_state.picks:
+            companies.update(load_companies((picked,)))
+    except MarketDataError as error:
+        data_problem = str(error)
 
 
 def company_name(ticker):
@@ -305,11 +306,14 @@ else:
                f"Your picks: {', '.join(label(t) for t in picks)}")
 
     # Real prices in the user's currency, then all the numbers for this page from ONE function
-    try:
-        prices = load_prices(tuple(picks), currency.split()[0])       # "EUR (€)" -> "EUR"
-    except MarketDataError as error:
-        st.error(str(error))
-        st.stop()
+    # The container keeps the tabs below in the same position when the loading message appears or disappears.
+    # Without it, Streamlit treats them as new tabs and jumps back to "Overview".
+    with st.container():
+        try:
+            prices = load_prices(tuple(picks), currency.split()[0])   # "EUR (€)" -> "EUR"
+        except MarketDataError as error:
+            st.error(str(error))
+            st.stop()
     res = get_results(prices, initial, monthly, months, goal, score)
     summary = res["summary"]
     colour_of = {t: COLOURS[i % len(COLOURS)] for i, t in enumerate(picks)}   # same colour per company everywhere
@@ -317,9 +321,10 @@ else:
 
     st.caption(f"Based on real monthly prices from Yahoo Finance, {res['period']} ({res['n_months']} months), "
                f"including dividends and converted to {currency.split()[0]}.")
-    if res["n_months"] < 60:
-        st.warning("One of your picks has a short price history, so these numbers use less than 5 years of data "
-                   "and are less reliable.")
+    with st.container():                               # same reason: this warning is not always shown
+        if res["n_months"] < 60:
+            st.warning("One of your picks has a short price history, so these numbers use less than 5 years of data "
+                       "and are less reliable.")
 
     tab_overview, tab_risk, tab_strategies, tab_future, tab_ai, tab_learn = st.tabs(
         ["Overview", "Risk check", "Strategies", "Future", "AI advisor", "Learn"])
