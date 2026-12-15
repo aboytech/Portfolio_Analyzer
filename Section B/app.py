@@ -3,11 +3,16 @@ RiskWisely - Section B website (UI)
 Run from the 'Section B' folder with:  streamlit run app.py
 """
 
+import time
+
 import matplotlib.pyplot as plt
 import streamlit as st
+from streamlit_searchbox import st_searchbox
 
 from ai_advisor import QUICK_QUESTIONS, ask_ai, build_context, has_api_key
-from example_data import get_results      # EXAMPLE data for now; the integration teammate swaps in real functions
+from market_data import (BUMPY, CALM, FUND, NO_HISTORY, MarketDataError, describe_companies,
+                         get_monthly_prices, search_companies)
+from portfolio import get_results
 
 # Page settings: browser tab title, icon and wide layout (must be the first Streamlit command)
 st.set_page_config(page_title="RiskWisely", page_icon="📈", layout="wide")
@@ -100,80 +105,121 @@ st.sidebar.info("Educational tool, not financial advice. Past performance does n
 # =====================================================================
 
 # ---------- Data and helpers used on both pages ----------
-# Popular picks, grouped so beginners can mix calm, growth and diversified investments
-COMPANIES = {
-    "AAPL": ("Apple", "Growth company"),
-    "MSFT": ("Microsoft", "Growth company"),
-    "NVDA": ("NVIDIA", "Growth company"),
-    "TSLA": ("Tesla", "Growth company"),
-    "KO": ("Coca-Cola", "Calm company"),
-    "JNJ": ("Johnson & Johnson", "Calm company"),
-    "PG": ("Procter & Gamble", "Calm company"),
-    "SPY": ("S&P 500 fund", "Fund (instant diversification)"),
-    "BND": ("Bond fund", "Fund (instant diversification)"),
-    "GLD": ("Gold", "Fund (instant diversification)"),
-}
 MAX_PICKS = 8
 
 # Streamlit's memory between clicks
 if "page" not in st.session_state:
     st.session_state.page = "setup"                    # which page we are on: "setup" or "results"
-if "names" not in st.session_state:
-    st.session_state.names = {}                        # companies found by search: ticker -> name
-if "chosen" not in st.session_state:
-    st.session_state.chosen = ["SPY", "BND", "AAPL", "KO"]   # the user's saved picks
 if "picks" not in st.session_state:
-    st.session_state.picks = list(st.session_state.chosen)   # the picks box on page 1
+    st.session_state.picks = {}                        # the user's choices: ticker -> name (empty at the start)
+if "message" not in st.session_state:
+    st.session_state.message = None                    # feedback under the search box: (type, text)
 
 
-def company_name(ticker):
-    """The company name for a ticker, from the popular list or from a search."""
-    if ticker in COMPANIES:
-        return COMPANIES[ticker][0]
-    return st.session_state.names.get(ticker, ticker)
+# Yahoo Finance data is kept for an hour, so it is not downloaded again on every click.
+# Errors are not kept: the next click tries again.
+@st.cache_data(ttl=3600, show_spinner="Getting company data from Yahoo Finance...")
+def load_companies(tickers):
+    """Name, type, price and risk of each ticker. 'tickers' is a tuple so Streamlit can cache it."""
+    return describe_companies(tickers)
 
 
-def label(ticker):
-    """How each ticker is shown in the list, e.g. 'AAPL · Apple'."""
-    return f"{ticker} · {company_name(ticker)}"
+@st.cache_data(ttl=3600, show_spinner="Downloading real prices from Yahoo Finance...")
+def load_prices(tickers, currency_code):
+    """Monthly prices of the picks in the user's currency."""
+    return get_monthly_prices(tickers, currency_code)
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def search_companies(query):
-    """
-    Look up stocks and funds on Yahoo Finance by company name (or ticker).
-    Returns a list of (ticker, name, exchange), or None if Yahoo cannot be reached.
-    Results are cached for an hour so the same search is not repeated.
-    """
+def load_search(query):
+    """Companies and funds that match a name."""
+    return search_companies(query)
+
+
+# Facts about the user's picks
+companies = {}
+data_problem = None                                    # message to show if Yahoo Finance cannot be reached
+try:
+    for picked in st.session_state.picks:
+        companies.update(load_companies((picked,)))
+except MarketDataError as error:
+    data_problem = str(error)
+
+
+def company_name(ticker):
+    """The company name for a ticker, from Yahoo Finance (or the ticker itself if it is not available)."""
+    if ticker in companies:
+        return companies[ticker]["name"]
+    return st.session_state.picks.get(ticker, ticker)
+
+
+def label(ticker):
+    """How each ticker is shown in the list, e.g. 'AAPL · Apple Inc.'."""
+    return f"{ticker} · {company_name(ticker)}"
+
+
+def percent(value, style):
+    """Show 0.123 as 12.3%, or a dash if the number is not available."""
+    return "-" if value is None else format(value, style)
+
+
+def add_pick(ticker, name):
+    """Add a company to the picks, if it has enough data. Returns the message to show."""
+    if ticker in st.session_state.picks:
+        return "info", f"{name} ({ticker}) is already in your picks."
+    if len(st.session_state.picks) >= MAX_PICKS:
+        return "warning", f"You already have {MAX_PICKS} picks. Remove one to add another."
     try:
-        import yfinance as yf
-        quotes = yf.Search(query, max_results=8).quotes
-    except Exception:
-        return None
-    results = []
-    for q in quotes:
-        if q.get("quoteType") in ("EQUITY", "ETF", "MUTUALFUND") and q.get("symbol"):
-            name = q.get("shortname") or q.get("longname") or q["symbol"]
-            results.append((q["symbol"], name, q.get("exchDisp", "")))
-    return results
+        facts = load_companies((ticker,))[ticker]
+    except MarketDataError as error:
+        return "error", str(error)
+    if facts["type"] == NO_HISTORY:
+        return "warning", f"{name} ({ticker}) has less than 2 years of prices, so we can't measure its risk yet."
+    st.session_state.picks[ticker] = facts["name"]
+    return "success", f"Added {facts['name']} ({ticker})."
 
 
-def add_company(ticker, name):
-    """Runs when the user clicks 'Add to my picks': remembers the name and selects the company."""
-    st.session_state.names[ticker] = name
-    if ticker not in st.session_state.picks and len(st.session_state.picks) < MAX_PICKS:
-        st.session_state.picks = st.session_state.picks + [ticker]
+def find_options(text):
+    """
+    Runs while the user types: returns the options to show in the dropdown, as (text shown, value) pairs.
+    The value is (ticker, name, time). The time makes each value unique, because the search box ignores
+    a choice that is identical to the previous one (e.g. when a company is removed and added again).
+    A value of None is only a message, so nothing happens if the user clicks it.
+    """
+    text = text.strip()
+    st.session_state.message = None
+    if not text:
+        return []
+    try:
+        results = load_search(text)
+    except MarketDataError as error:
+        return [(str(error), None)]
+    if not results:
+        return [(f"'{text}' was not found. Check the spelling or try the ticker.", None)]
+    return [(f"{name} ({ticker}) · {exchange}", (ticker, name, time.time())) for ticker, name, exchange in results]
+
+
+def choose_option(value):
+    """Runs when the user clicks an option in the dropdown: adds the company to the picks."""
+    if value is not None:
+        ticker, name, _ = value
+        st.session_state.message = add_pick(ticker, name)
+
+
+def remove_pick(ticker):
+    """Runs when the user clicks the x next to a company."""
+    st.session_state.picks.pop(ticker, None)
+    st.session_state.message = None
 
 
 def go_to_results():
-    """Button 'See my results': save the picks and switch to page 2."""
-    st.session_state.chosen = list(st.session_state.picks)
+    """Button 'See my results': switch to page 2."""
+    st.session_state.message = None
     st.session_state.page = "results"
 
 
 def go_to_setup():
-    """Button 'Change my picks': put the saved picks back in the box and return to page 1."""
-    st.session_state.picks = list(st.session_state.chosen)
+    """Button 'Change my picks': return to page 1."""
     st.session_state.page = "setup"
 
 
@@ -187,73 +233,93 @@ if st.session_state.page == "setup":
     with st.container(border=True):
         st.subheader("Step 3 · Choose your companies")
 
-        # Your picks: type to filter the popular list, click the x to remove
-        st.multiselect(
-            "Your picks (up to 8)",
-            options=list(COMPANIES) + [t for t in st.session_state.names if t not in COMPANIES],
-            format_func=label,
-            max_selections=MAX_PICKS,
-            key="picks",
-            placeholder="Choose from popular companies and funds",
+        if data_problem:
+            st.error(data_problem)
+
+        # Search box: shows matches from Yahoo Finance while the user types
+        st_searchbox(
+            find_options,
+            label=f"Search any company or fund (up to {MAX_PICKS} picks)",
+            placeholder="Type a company name or ticker, e.g. Nike or NKE",
+            submit_function=choose_option,
+            clear_on_submit=True,
+            debounce=300,                              # wait 0.3 seconds after the last letter before searching
+            key="finder",
         )
+        if st.session_state.message:
+            kind, text = st.session_state.message
+            {"success": st.success, "info": st.info, "warning": st.warning, "error": st.error}[kind](text)
 
-        # Search ANY company by name: the website finds its stock-market ticker for you
-        query = st.text_input("Don't know the ticker? Search any company by its name",
-                              placeholder="e.g. Nike, Ryanair, Amazon")
-        if query.strip():
-            results = search_companies(query.strip())
-            if results is None:
-                st.error("Couldn't reach Yahoo Finance. Check your internet connection, "
-                         "or run `pip install --upgrade yfinance` in the terminal.")
-            elif not results:
-                st.info(f"No companies or funds found for '{query}'. Try another spelling.")
-            else:
-                choice = st.selectbox("Results", results,
-                                      format_func=lambda r: f"{r[1]}  ({r[0]})  · {r[2]}")
-                st.button("Add to my picks", on_click=add_company, args=(choice[0], choice[1]))
+        # The three types of investment in plain words. Each pick is classified by its real past swings.
+        TYPE_TEXT = {
+            BUMPY: "Can grow fast, but fall hard too. Yearly swing of 20% or more.",
+            CALM: "Steadier, smaller ups and downs. Yearly swing under 20%.",
+            FUND: "Many companies, bonds or other assets in one.",
+        }
+        for column, (kind, text) in zip(st.columns(3), TYPE_TEXT.items()):
+            column.markdown(f"**{kind}**  \n{text}")
 
-        # The three types of investment, explained in plain words
-        col1, col2, col3 = st.columns(3)
-        col1.markdown("**Growth companies**  \nCan grow fast, but fall hard too.  \nAAPL · MSFT · NVDA · TSLA")
-        col2.markdown("**Calm companies**  \nSteadier, smaller ups and downs.  \nKO · JNJ · PG")
-        col3.markdown("**Funds**  \nHundreds of companies or bonds in one.  \nSPY · BND · GLD")
+        st.caption("Tip: mix calmer companies, bumpier companies and a fund to spread your risk.")
 
-        st.caption("Tip: mix calm companies, growth companies and a fund to spread your risk.")
-
-    # Summary of the picks
-    st.dataframe(
-        [{"Ticker": t,
-          "Name": company_name(t),
-          "Type": COMPANIES[t][1] if t in COMPANIES else "Found by search"} for t in st.session_state.picks],
-        hide_index=True,
-        use_container_width=True,
-    )
+    # The user's picks, with real data from Yahoo Finance and a button to remove each one
+    if st.session_state.picks:
+        st.subheader(f"Your picks ({len(st.session_state.picks)} of {MAX_PICKS})")
+        WIDTHS = [3.2, 1.7, 2, 1.5, 1.3, 1.3, 0.7]
+        HEADERS = ["Company", "Type", "Sector", "Price", "Last 12 months", "Yearly swing", ""]
+        for column, header in zip(st.columns(WIDTHS), HEADERS):
+            column.caption(header)
+        for t in list(st.session_state.picks):
+            facts = companies.get(t, {})
+            price = facts.get("price")
+            values = [
+                f"**{t}** · {company_name(t)}",
+                facts.get("type", ""),
+                facts.get("sector", ""),
+                f"{price:,.2f} {facts['currency']}" if price else "-",
+                percent(facts.get("year_change"), "+.1%"),
+                percent(facts.get("swing"), ".1%"),
+            ]
+            columns = st.columns(WIDTHS, vertical_alignment="center")
+            for column, value in zip(columns, values):
+                column.markdown(value)
+            columns[-1].button("✕", key=f"remove_{t}", help=f"Remove {t}", on_click=remove_pick, args=(t,))
+        st.caption("Source: Yahoo Finance. Prices are in each company's own currency and can be delayed. "
+                   "Last 12 months includes dividends. Yearly swing = how much the value usually goes up and down in a year.")
 
     # Go to page 2 (only possible with at least 2 picks)
     if len(st.session_state.picks) < 2:
-        st.warning("Choose at least **two** companies so we can build a portfolio.")
+        st.info("Choose at least **two** companies so we can build a portfolio.")
     else:
         st.button("See my results →", type="primary", on_click=go_to_results)
 
 
 # =====================================================================
-# PAGE 2 - Your results (numbers are EXAMPLES until the integration functions are connected)
+# PAGE 2 - Your results (calculated from real Yahoo Finance prices)
 # =====================================================================
 else:
-    picks = st.session_state.chosen
+    picks = list(st.session_state.picks)
 
     st.button("← Change my picks", on_click=go_to_setup)
     st.title("Your results")
     st.caption(f"Built for a {profile.lower()} investor, investing for {horizon_text}  ·  "
                f"Your picks: {', '.join(label(t) for t in picks)}")
 
-    # All the numbers for this page come from ONE function (example data for now)
-    res = get_results(picks, initial, monthly, months, goal, score)
+    # Real prices in the user's currency, then all the numbers for this page from ONE function
+    try:
+        prices = load_prices(tuple(picks), currency.split()[0])       # "EUR (€)" -> "EUR"
+    except MarketDataError as error:
+        st.error(str(error))
+        st.stop()
+    res = get_results(prices, initial, monthly, months, goal, score)
     summary = res["summary"]
     colour_of = {t: COLOURS[i % len(COLOURS)] for i, t in enumerate(picks)}   # same colour per company everywhere
     colour_of["Cash"] = CASH_COLOUR
 
-    st.warning("Example numbers for now: they are simulated, not real market data.")
+    st.caption(f"Based on real monthly prices from Yahoo Finance, {res['period']} ({res['n_months']} months), "
+               f"including dividends and converted to {currency.split()[0]}.")
+    if res["n_months"] < 60:
+        st.warning("One of your picks has a short price history, so these numbers use less than 5 years of data "
+                   "and are less reliable.")
 
     tab_overview, tab_risk, tab_strategies, tab_future, tab_ai, tab_learn = st.tabs(
         ["Overview", "Risk check", "Strategies", "Future", "AI advisor", "Learn"])
@@ -375,6 +441,8 @@ else:
         st.pyplot(fig)
         plt.close(fig)
 
+        st.caption("These futures repeat the past in a random order. If your picks did unusually well in the past, "
+                   "the results will look too optimistic.")
         st.markdown(f"- **Optimistic** (top 10%): {CUR}{proj['Optimistic'].iloc[-1]:,.0f} or more\n"
                     f"- **Most likely**: about {CUR}{proj['Likely'].iloc[-1]:,.0f}\n"
                     f"- **Pessimistic** (bottom 10%): {CUR}{proj['Pessimistic'].iloc[-1]:,.0f} or less")
