@@ -52,7 +52,9 @@ def split_money(volatility, score):
     Calmer companies get more money (inverse-volatility weights); cautious users keep more cash.
     """
     cash = 0.30 * (100 - score) / 100                        # from 0% (score 100) to 30% (score 0)
-    inv_vol = 1 / volatility
+    # A fund whose price never moves (e.g. a money-market fund at 1.00) has a swing of 0, and 1/0 would break
+    # the split, so every swing is treated as at least 1% a year
+    inv_vol = 1 / volatility.clip(lower=0.01)
     shares = (1 - cash) * inv_vol / inv_vol.sum()
     weights = {t: float(w) for t, w in shares.items()}
     weights["Cash"] = float(cash)
